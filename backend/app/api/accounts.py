@@ -1,7 +1,6 @@
-from fastapi import APIRouter,Query
+from fastapi import APIRouter, Query, Request
 
 from app.services.account_service import get_unassigned_accounts
-
 
 router = APIRouter(
     prefix="/api/accounts",
@@ -10,7 +9,9 @@ router = APIRouter(
 
 
 @router.get("/unassigned")
-def unassigned_accounts(
-    segment: str | None = Query(default=None)
+async def unassigned_accounts(
+    request: Request,
+    segment: str | None = Query(default=None),
 ):
-    return get_unassigned_accounts(segment)
+    env = request.scope["env"]
+    return await get_unassigned_accounts(env, segment)

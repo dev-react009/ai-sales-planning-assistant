@@ -1,8 +1,9 @@
 import uuid
-from fastapi import APIRouter, HTTPException
+
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.graph.workflow import graph
+from app.graph.workflow import run_workflow
 from app.services.chat_service import (
     clear_chat_messages,
     create_conversation,
@@ -52,9 +53,10 @@ class ConversationItem(BaseModel):
 
 
 @router.get("/conversations", response_model=list[ConversationItem])
-def list_conversations():
+async def list_conversations(request: Request):
     try:
-        return get_conversations()
+        env = request.scope["env"]
+        return await get_conversations(env)
     except Exception as error:
         raise HTTPException(
             status_code=500,
@@ -63,9 +65,10 @@ def list_conversations():
 
 
 @router.post("/conversations/new")
-def new_conversation():
+async def new_conversation(request: Request):
     try:
-        conv_id = create_conversation(title="New Chat")
+        env = request.scope["env"]
+        conv_id = await create_conversation(env, title="New Chat")
         return {"conversation_id": conv_id, "title": "New Chat"}
     except Exception as error:
         raise HTTPException(
@@ -75,9 +78,10 @@ def new_conversation():
 
 
 @router.delete("/conversations/{conversation_id}")
-def remove_conversation(conversation_id: str):
+async def remove_conversation(request: Request, conversation_id: str):
     try:
-        delete_conversation(conversation_id)
+        env = request.scope["env"]
+        await delete_conversation(env, conversation_id)
         return {"status": "ok", "message": "Conversation deleted"}
     except Exception as error:
         raise HTTPException(
@@ -87,9 +91,10 @@ def remove_conversation(conversation_id: str):
 
 
 @router.get("/messages", response_model=list[MessageItem])
-def list_messages(conversation_id: str | None = None):
+async def list_messages(request: Request, conversation_id: str | None = None):
     try:
-        return get_chat_messages(conversation_id=conversation_id)
+        env = request.scope["env"]
+        return await get_chat_messages(env, conversation_id=conversation_id)
     except Exception as error:
         raise HTTPException(
             status_code=500,
@@ -98,40 +103,35 @@ def list_messages(conversation_id: str | None = None):
 
 
 @router.post("", response_model=ChatResponse)
-def chat(request: ChatRequest):
+async def chat(request: Request, body: ChatRequest):
     try:
+        env = request.scope["env"]
+
         # 1. Establish or create conversation thread
-        conv_id = request.conversation_id
+        conv_id = body.conversation_id
         if not conv_id:
-            title = request.question.strip()[:40]
-            if len(request.question.strip()) > 40:
+            title = body.question.strip()[:40]
+            if len(body.question.strip()) > 40:
                 title += "..."
-            conv_id = create_conversation(title=title)
+            conv_id = await create_conversation(env, title=title)
 
         # 2. Save user question to database
-        user_msg_id = request.user_message_id or str(uuid.uuid4())
-        save_chat_message(
+        user_msg_id = body.user_message_id or str(uuid.uuid4())
+        await save_chat_message(
+            env,
             role="user",
-            content=request.question,
+            content=body.question,
             conversation_id=conv_id,
             message_id=user_msg_id,
         )
 
-        # 3. Invoke LangGraph agent pipeline
-        result = graph.invoke(
-            {
-                "question": request.question,
-                "route": "",
-                "context": "",
-                "answer": "",
-                "sources": [],
-                "tools_used": [],
-            }
-        )
+        # 3. Invoke async AI workflow
+        result = await run_workflow(env, body.question)
 
         # 4. Save assistant response to database
         asst_msg_id = str(uuid.uuid4())
-        save_chat_message(
+        await save_chat_message(
+            env,
             role="assistant",
             content=result["answer"],
             conversation_id=conv_id,
@@ -158,9 +158,10 @@ def chat(request: ChatRequest):
 
 
 @router.delete("/messages")
-def clear_messages(conversation_id: str | None = None):
+async def clear_messages(request: Request, conversation_id: str | None = None):
     try:
-        clear_chat_messages(conversation_id=conversation_id)
+        env = request.scope["env"]
+        await clear_chat_messages(env, conversation_id=conversation_id)
         return {"status": "ok", "message": "Chat history cleared successfully"}
     except Exception as error:
         raise HTTPException(

@@ -1,106 +1,55 @@
 import asyncio
-from typing import Literal, TypedDict
 
-from langgraph.graph import END, START, StateGraph
-
-from app.llm.client import generate_answer
 from app.graph.router import classify_question
-from app.mcp_client import call_mcp_tool
+from app.llm.client import generate_answer
 from app.rag.retriever import search_documents
+from app.tools.sales_tools import (
+    get_quota_attainment,
+    get_unassigned_accounts,
+)
 
 
-class GraphState(TypedDict):
-    question: str
-    route: str
-    context: str
-    answer: str
-    sources: list[str]
-    tools_used: list[str]
-
-def analyze_question(state: GraphState):
-    route = classify_question(state["question"])
-
-    return {
-        "route": route
-    }
-
-
-def route_question(
-    state: GraphState,
-) -> Literal["rag", "tool", "rag_and_tool"]:
-    return state["route"]
-
-
-def run_rag(state: GraphState):
-    results = search_documents(
-        state["question"],
-        limit=3,
-    )
+async def run_rag(env, question: str) -> dict:
+    results = await search_documents(env, question, limit=3)
 
     context = "\n\n".join(
         f"Source: {result['document']}\n{result['content']}"
         for result in results
     )
-
-    sources = [
-        result["document"]
-        for result in results
-    ]
+    sources = [result["document"] for result in results]
 
     return {
         "context": context,
         "sources": sources,
+        "tools_used": [],
     }
 
 
-def run_tool(state: GraphState):
-    question = state["question"].lower()
+async def run_tool(env, question: str) -> dict:
+    q = question.lower()
 
-    if "quota" in question:
-        data = asyncio.run(
-            call_mcp_tool(
-                "quota_attainment",
-                {"threshold": 70.0},
-            )
-        )
+    if "quota" in q:
+        data = await get_quota_attainment(env, threshold=70.0)
         tool_name = "quota_attainment"
-
-    elif "unassigned" in question:
-        data = asyncio.run(
-            call_mcp_tool(
-                "unassigned_enterprise_accounts"
-            )
-        )
+    elif "unassigned" in q:
+        data = await get_unassigned_accounts(env)
         tool_name = "unassigned_enterprise_accounts"
-
     else:
         data = []
         tool_name = ""
 
     return {
         "context": str(data),
+        "sources": [],
         "tools_used": [tool_name] if tool_name else [],
     }
 
 
-def run_rag_and_tool(state: GraphState):
-    question = state["question"].lower()
+async def run_rag_and_tool(env, question: str) -> dict:
+    q = question.lower()
 
-    results = search_documents(
-        state["question"],
-        limit=3,
-    )
-
-    policy_context = "\n\n".join(
-        f"Source: {result['document']}\n{result['content']}"
-        for result in results
-    )
-
-    tools_used = []
-    database_context = ""
-
-    if any(
-        keyword in question
+    is_quota_query = any(
+        keyword in q
         for keyword in [
             "quota",
             "attainment",
@@ -111,16 +60,22 @@ def run_rag_and_tool(state: GraphState):
             "below 70",
             "performance",
         ]
-    ):
-        quota_data = asyncio.run(
-            call_mcp_tool(
-                "quota_attainment",
-                {"threshold": 70.0},
-            )
+    )
+    is_account_query = any(
+        keyword in q
+        for keyword in [
+            "unassigned",
+            "enterprise accounts",
+            "accounts",
+        ]
+    )
+
+    if is_quota_query:
+        results, quota_data = await asyncio.gather(
+            search_documents(env, question, limit=3),
+            get_quota_attainment(env, threshold=70.0),
         )
-
-        tools_used.append("quota_attainment")
-
+        tools_used = ["quota_attainment"]
         database_context = "\n\n".join(
             f"""
 Sales Rep: {rep["name"]}
@@ -130,25 +85,12 @@ Attainment: {rep["attainment"]}%
 """.strip()
             for rep in quota_data
         )
-
-    elif any(
-        keyword in question
-        for keyword in [
-            "unassigned",
-            "enterprise accounts",
-            "accounts",
-        ]
-    ):
-        account_data = asyncio.run(
-            call_mcp_tool(
-                "unassigned_enterprise_accounts"
-            )
+    elif is_account_query:
+        results, account_data = await asyncio.gather(
+            search_documents(env, question, limit=3),
+            get_unassigned_accounts(env),
         )
-
-        tools_used.append(
-            "unassigned_enterprise_accounts"
-        )
-
+        tools_used = ["unassigned_enterprise_accounts"]
         database_context = "\n\n".join(
             f"""
 Account: {account["name"]}
@@ -160,6 +102,15 @@ Assignment Status: {account["assignment_status"]}
 """.strip()
             for account in account_data
         )
+    else:
+        results = await search_documents(env, question, limit=3)
+        tools_used = []
+        database_context = ""
+
+    policy_context = "\n\n".join(
+        f"Source: {result['document']}\n{result['content']}"
+        for result in results
+    )
 
     context = f"""
 POLICY INFORMATION:
@@ -180,14 +131,12 @@ DATA DEFINITIONS:
 
     return {
         "context": context,
-        "sources": [
-            result["document"]
-            for result in results
-        ],
+        "sources": [result["document"] for result in results],
         "tools_used": tools_used,
     }
 
-def generate_final_answer(state: GraphState):
+
+async def generate_final_answer(env, question: str, context: str) -> str:
     prompt = f"""
 You are an AI Sales Planning Assistant.
 
@@ -342,10 +291,10 @@ AVAILABLE INFORMATION
 ========================
 
 POLICY INFORMATION:
-{state["context"]}
+{context}
 
 USER QUESTION:
-{state["question"]}
+{question}
 
 ========================
 FINAL INSTRUCTION
@@ -357,71 +306,26 @@ Use only the available information.
 Be accurate, concise, and clear.
 """
 
-    answer = generate_answer(prompt)
+    return await generate_answer(env, prompt)
 
-    return {"answer": answer}
 
-    
-graph_builder = StateGraph(GraphState)
+async def run_workflow(env, question: str) -> dict:
+    route = await classify_question(env, question)
 
-graph_builder.add_node(
-    "analyze_question",
-    analyze_question,
-)
+    if route == "rag":
+        step = await run_rag(env, question)
+    elif route == "tool":
+        step = await run_tool(env, question)
+    else:
+        step = await run_rag_and_tool(env, question)
 
-graph_builder.add_node(
-    "rag",
-    run_rag,
-)
+    answer = await generate_final_answer(env, question, step["context"])
 
-graph_builder.add_node(
-    "tool",
-    run_tool,
-)
-
-graph_builder.add_node(
-    "rag_and_tool",
-    run_rag_and_tool,
-)
-
-graph_builder.add_node(
-    "generate_answer",
-    generate_final_answer,
-)
-
-graph_builder.add_edge(
-    START,
-    "analyze_question",
-)
-
-graph_builder.add_conditional_edges(
-    "analyze_question",
-    route_question,
-    {
-        "rag": "rag",
-        "tool": "tool",
-        "rag_and_tool": "rag_and_tool",
-    },
-)
-
-graph_builder.add_edge(
-    "rag",
-    "generate_answer",
-)
-
-graph_builder.add_edge(
-    "tool",
-    "generate_answer",
-)
-
-graph_builder.add_edge(
-    "rag_and_tool",
-    "generate_answer",
-)
-
-graph_builder.add_edge(
-    "generate_answer",
-    END,
-)
-
-graph = graph_builder.compile()
+    return {
+        "question": question,
+        "route": route,
+        "context": step["context"],
+        "answer": answer,
+        "sources": step["sources"],
+        "tools_used": step["tools_used"],
+    }

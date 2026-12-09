@@ -1,0 +1,18 @@
+{
+  "$schema": "https://www.unpkg.com/wrangler/config-schema.json",
+  "name": "ai-sales-planning-assistant-api",
+  "main": "app/main.py",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": [
+    "python_workers"
+  ],
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "06be97806f8b4e59b5deaf4a8e2f8914"
+    }
+  ],
+  "ai": {
+    "binding": "AI"
+  }
+}

@@ -1,126 +1,131 @@
 import json
 import uuid
+
 from app.database import get_connection
 
 
-def init_chat_tables():
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS chat_conversations (
-                    id TEXT PRIMARY KEY,
-                    title TEXT DEFAULT 'New Chat',
-                    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-                    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-                );
+async def init_chat_tables(env):
+    async with get_connection(env) as conn:
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_conversations (
+                id TEXT PRIMARY KEY,
+                title TEXT DEFAULT 'New Chat',
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+                updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
 
-                CREATE TABLE IF NOT EXISTS chat_messages (
-                    id TEXT PRIMARY KEY,
-                    conversation_id TEXT,
-                    role VARCHAR(20) NOT NULL,
-                    content TEXT NOT NULL,
-                    route VARCHAR(50),
-                    sources JSONB DEFAULT '[]'::jsonb,
-                    tools_used JSONB DEFAULT '[]'::jsonb,
-                    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-                );
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT,
+                role VARCHAR(20) NOT NULL,
+                content TEXT NOT NULL,
+                route VARCHAR(50),
+                sources JSONB DEFAULT '[]'::jsonb,
+                tools_used JSONB DEFAULT '[]'::jsonb,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
 
-                ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conversation_id TEXT;
-                """
-            )
-        connection.commit()
+            ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS conversation_id TEXT;
+            """
+        )
 
 
-def get_conversations(limit: int = 30):
-    init_chat_tables()
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT id, title, created_at, updated_at
-                FROM chat_conversations
-                ORDER BY updated_at DESC
-                LIMIT %s;
-                """,
-                (limit,),
-            )
-            rows = cursor.fetchall()
-            return [
-                {
-                    "id": row[0],
-                    "title": row[1],
-                    "created_at": row[2].isoformat() if row[2] else None,
-                    "updated_at": row[3].isoformat() if row[3] else None,
-                }
-                for row in rows
-            ]
+async def get_conversations(env, limit: int = 30):
+    await init_chat_tables(env)
+    async with get_connection(env) as conn:
+        rows = await conn.fetch(
+            """
+            SELECT id, title, created_at, updated_at
+            FROM chat_conversations
+            ORDER BY updated_at DESC
+            LIMIT $1;
+            """,
+            limit,
+        )
+        return [
+            {
+                "id": row["id"],
+                "title": row["title"],
+                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+            }
+            for row in rows
+        ]
 
 
-def create_conversation(title: str = "New Chat", conversation_id: str | None = None):
-    init_chat_tables()
+async def create_conversation(
+    env, title: str = "New Chat", conversation_id: str | None = None
+):
+    await init_chat_tables(env)
     conv_id = conversation_id or str(uuid.uuid4())
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO chat_conversations (id, title, created_at, updated_at)
-                VALUES (%s, %s, NOW(), NOW())
-                ON CONFLICT (id) DO UPDATE SET updated_at = NOW();
-                """,
-                (conv_id, title),
-            )
-        connection.commit()
+    async with get_connection(env) as conn:
+        await conn.execute(
+            """
+            INSERT INTO chat_conversations (id, title, created_at, updated_at)
+            VALUES ($1, $2, NOW(), NOW())
+            ON CONFLICT (id) DO UPDATE SET updated_at = NOW();
+            """,
+            conv_id,
+            title,
+        )
     return conv_id
 
 
-def get_chat_messages(conversation_id: str | None = None, limit: int = 100):
-    init_chat_tables()
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            if conversation_id:
-                cursor.execute(
-                    """
-                    SELECT id, role, content, route, sources, tools_used, created_at, conversation_id
-                    FROM chat_messages
-                    WHERE conversation_id = %s
-                    ORDER BY created_at ASC
-                    LIMIT %s;
-                    """,
-                    (conversation_id, limit),
-                )
-            else:
-                # If no conversation specified, fetch the most recent conversation's messages
-                cursor.execute(
-                    """
-                    SELECT id, role, content, route, sources, tools_used, created_at, conversation_id
-                    FROM chat_messages
-                    WHERE conversation_id = (
-                        SELECT id FROM chat_conversations ORDER BY updated_at DESC LIMIT 1
-                    ) OR conversation_id IS NULL
-                    ORDER BY created_at ASC
-                    LIMIT %s;
-                    """,
-                    (limit,),
-                )
+async def get_chat_messages(env, conversation_id: str | None = None, limit: int = 100):
+    await init_chat_tables(env)
+    async with get_connection(env) as conn:
+        if conversation_id:
+            rows = await conn.fetch(
+                """
+                SELECT id, role, content, route, sources, tools_used, created_at, conversation_id
+                FROM chat_messages
+                WHERE conversation_id = $1
+                ORDER BY created_at ASC
+                LIMIT $2;
+                """,
+                conversation_id,
+                limit,
+            )
+        else:
+            rows = await conn.fetch(
+                """
+                SELECT id, role, content, route, sources, tools_used, created_at, conversation_id
+                FROM chat_messages
+                WHERE conversation_id = (
+                    SELECT id FROM chat_conversations ORDER BY updated_at DESC LIMIT 1
+                ) OR conversation_id IS NULL
+                ORDER BY created_at ASC
+                LIMIT $1;
+                """,
+                limit,
+            )
 
-            rows = cursor.fetchall()
-            return [
-                {
-                    "id": row[0],
-                    "role": row[1],
-                    "content": row[2],
-                    "route": row[3],
-                    "sources": row[4] if isinstance(row[4], list) else (json.loads(row[4]) if row[4] else []),
-                    "tools_used": row[5] if isinstance(row[5], list) else (json.loads(row[5]) if row[5] else []),
-                    "created_at": row[6].isoformat() if row[6] else None,
-                    "conversation_id": row[7],
-                }
-                for row in rows
-            ]
+        return [
+            {
+                "id": row["id"],
+                "role": row["role"],
+                "content": row["content"],
+                "route": row["route"],
+                "sources": (
+                    row["sources"]
+                    if isinstance(row["sources"], list)
+                    else (json.loads(row["sources"]) if row["sources"] else [])
+                ),
+                "tools_used": (
+                    row["tools_used"]
+                    if isinstance(row["tools_used"], list)
+                    else (json.loads(row["tools_used"]) if row["tools_used"] else [])
+                ),
+                "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                "conversation_id": row["conversation_id"],
+            }
+            for row in rows
+        ]
 
 
-def save_chat_message(
+async def save_chat_message(
+    env,
     role: str,
     content: str,
     conversation_id: str | None = None,
@@ -129,53 +134,65 @@ def save_chat_message(
     tools_used: list[str] | None = None,
     message_id: str | None = None,
 ):
-    init_chat_tables()
+    await init_chat_tables(env)
     msg_id = message_id or str(uuid.uuid4())
     sources_json = json.dumps(sources or [])
     tools_json = json.dumps(tools_used or [])
 
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
+    async with get_connection(env) as conn:
+        await conn.execute(
+            """
+            INSERT INTO chat_messages (id, conversation_id, role, content, route, sources, tools_used)
+            VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)
+            ON CONFLICT (id) DO UPDATE SET
+                content = EXCLUDED.content,
+                route = EXCLUDED.route,
+                sources = EXCLUDED.sources,
+                tools_used = EXCLUDED.tools_used;
+            """,
+            msg_id,
+            conversation_id,
+            role,
+            content,
+            route,
+            sources_json,
+            tools_json,
+        )
+        if conversation_id:
+            await conn.execute(
                 """
-                INSERT INTO chat_messages (id, conversation_id, role, content, route, sources, tools_used)
-                VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s::jsonb)
-                ON CONFLICT (id) DO UPDATE SET
-                    content = EXCLUDED.content,
-                    route = EXCLUDED.route,
-                    sources = EXCLUDED.sources,
-                    tools_used = EXCLUDED.tools_used;
+                UPDATE chat_conversations SET updated_at = NOW() WHERE id = $1;
                 """,
-                (msg_id, conversation_id, role, content, route, sources_json, tools_json),
+                conversation_id,
             )
-            if conversation_id:
-                cursor.execute(
-                    """
-                    UPDATE chat_conversations SET updated_at = NOW() WHERE id = %s;
-                    """,
-                    (conversation_id,),
-                )
-        connection.commit()
     return msg_id
 
 
-def delete_conversation(conversation_id: str):
-    init_chat_tables()
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM chat_messages WHERE conversation_id = %s;", (conversation_id,))
-            cursor.execute("DELETE FROM chat_conversations WHERE id = %s;", (conversation_id,))
-        connection.commit()
+async def delete_conversation(env, conversation_id: str):
+    await init_chat_tables(env)
+    async with get_connection(env) as conn:
+        await conn.execute(
+            "DELETE FROM chat_messages WHERE conversation_id = $1;",
+            conversation_id,
+        )
+        await conn.execute(
+            "DELETE FROM chat_conversations WHERE id = $1;",
+            conversation_id,
+        )
 
 
-def clear_chat_messages(conversation_id: str | None = None):
-    init_chat_tables()
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            if conversation_id:
-                cursor.execute("DELETE FROM chat_messages WHERE conversation_id = %s;", (conversation_id,))
-                cursor.execute("DELETE FROM chat_conversations WHERE id = %s;", (conversation_id,))
-            else:
-                cursor.execute("DELETE FROM chat_messages;")
-                cursor.execute("DELETE FROM chat_conversations;")
-        connection.commit()
+async def clear_chat_messages(env, conversation_id: str | None = None):
+    await init_chat_tables(env)
+    async with get_connection(env) as conn:
+        if conversation_id:
+            await conn.execute(
+                "DELETE FROM chat_messages WHERE conversation_id = $1;",
+                conversation_id,
+            )
+            await conn.execute(
+                "DELETE FROM chat_conversations WHERE id = $1;",
+                conversation_id,
+            )
+        else:
+            await conn.execute("DELETE FROM chat_messages;")
+            await conn.execute("DELETE FROM chat_conversations;")

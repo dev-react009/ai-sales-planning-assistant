@@ -1,12 +1,16 @@
-from app.services.account_service import get_unassigned_accounts as fetch_unassigned_accounts
+from app.services.account_service import (
+    get_unassigned_accounts as fetch_unassigned_accounts,
+)
+from app.services.quota_service import (
+    get_reps_below_quota as fetch_reps_below_quota,
+)
+from app.services.territory_service import (
+    get_accounts_by_territory as fetch_accounts_by_territory,
+)
 
-from app.services.quota_service import get_reps_below_quota as fetch_reps_below_quota
-    
-from app.services.territory_service import get_accounts_by_territory as fetch_accounts_by_territory
 
-
-def get_quota_attainment(threshold: float = 70.0):
-    reps = fetch_reps_below_quota(threshold)
+async def get_quota_attainment(env, threshold: float = 70.0):
+    reps = await fetch_reps_below_quota(env, threshold)
 
     return [
         {
@@ -19,8 +23,8 @@ def get_quota_attainment(threshold: float = 70.0):
     ]
 
 
-def get_unassigned_accounts():
-    accounts  =fetch_unassigned_accounts("Enterprise")
+async def get_unassigned_accounts(env):
+    accounts = await fetch_unassigned_accounts(env, "Enterprise")
     return [
         {
             "id": account["id"],
@@ -28,7 +32,7 @@ def get_unassigned_accounts():
             "name": account["name"],
             "industry": account["industry"],
             "segment": account["segment"],
-             "primary_location": account["primary_location"],
+            "primary_location": account["primary_location"],
             "annual_revenue": account["annual_revenue"],
             "assignment_status": "UNASSIGNED_TO_SALES_REP",
         }
@@ -36,5 +40,5 @@ def get_unassigned_accounts():
     ]
 
 
-def get_accounts_by_territory(territory_name: str):
-    return fetch_accounts_by_territory(territory_name)
+async def get_accounts_by_territory(env, territory_name: str):
+    return await fetch_accounts_by_territory(env, territory_name)

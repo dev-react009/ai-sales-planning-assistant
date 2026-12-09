@@ -1,19 +1,26 @@
-import os
-from pathlib import Path
+from contextlib import asynccontextmanager
 
-import psycopg
-from dotenv import load_dotenv
-
-backend_env = Path(__file__).resolve().parent.parent / ".env"
-load_dotenv(backend_env)
-load_dotenv()
+import asyncpg
 
 
-DATABASE_URL = os.getenv("DATABASE_URL")
+async def get_db_conn(env) -> asyncpg.Connection:
+    """Create an asyncpg connection using the Cloudflare Hyperdrive binding."""
+    hd = env.HYPERDRIVE
+    return await asyncpg.connect(
+        host=hd.host,
+        port=int(hd.port),
+        user=hd.user,
+        password=hd.password,
+        database=hd.database,
+        ssl=False,
+    )
 
 
-def get_connection():
-    if not DATABASE_URL:
-        raise RuntimeError("DATABASE_URL is not configured")
-
-    return psycopg.connect(DATABASE_URL)
+@asynccontextmanager
+async def get_connection(env):
+    """Async context manager that opens and closes a Hyperdrive-backed connection."""
+    conn = await get_db_conn(env)
+    try:
+        yield conn
+    finally:
+        await conn.close()

@@ -1,57 +1,56 @@
 from app.database import get_connection
 
 
-def get_unassigned_accounts(segment: str | None = None):
-    with get_connection() as connection:
-        with connection.cursor() as cursor:
-            if segment:
-                cursor.execute(
-                    """
-                    SELECT
-                        id,
-                        territory_id,
-                        name,
-                        industry,
-                        segment,
-                        primary_location,
-                        annual_revenue
-                    FROM accounts
-                    WHERE assigned_rep_id IS NULL
-                      AND segment = %s
-                    ORDER BY name;
-                    """,
-                    (segment,),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT
-                        id,
-                        territory_id,
-                        name,
-                        industry,
-                        segment,
-                        primary_location,
-                        annual_revenue
-                    FROM accounts
-                    WHERE assigned_rep_id IS NULL
-                    ORDER BY name;
-                    """
-                )
+async def get_unassigned_accounts(env, segment: str | None = None):
+    async with get_connection(env) as conn:
+        if segment:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    id,
+                    territory_id,
+                    name,
+                    industry,
+                    segment,
+                    primary_location,
+                    annual_revenue
+                FROM accounts
+                WHERE assigned_rep_id IS NULL
+                  AND segment = $1
+                ORDER BY name;
+                """,
+                segment,
+            )
+        else:
+            rows = await conn.fetch(
+                """
+                SELECT
+                    id,
+                    territory_id,
+                    name,
+                    industry,
+                    segment,
+                    primary_location,
+                    annual_revenue
+                FROM accounts
+                WHERE assigned_rep_id IS NULL
+                ORDER BY name;
+                """
+            )
 
-            rows = cursor.fetchall()
-
-            return [
-                {
-                    "id": row[0],
-                    "territory_id": row[1],
-                    "name": row[2],
-                    "industry": row[3],
-                    "segment": row[4],
-                    "primary_location": row[5] if row[5] is not None else None,
-                    "annual_revenue": (
-                        float(row[6]) if row[6] is not None else None
-                    ),
-                }
-                for row in rows
-            ]
+        return [
+            {
+                "id": row["id"],
+                "territory_id": row["territory_id"],
+                "name": row["name"],
+                "industry": row["industry"],
+                "segment": row["segment"],
+                "primary_location": row["primary_location"],
+                "annual_revenue": (
+                    float(row["annual_revenue"])
+                    if row["annual_revenue"] is not None
+                    else None
+                ),
+            }
+            for row in rows
+        ]

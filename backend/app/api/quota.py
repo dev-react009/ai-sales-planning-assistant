@@ -1,12 +1,14 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
-from app.services.quota_service import get_reps_below_quota 
+from app.services.quota_service import get_reps_below_quota
 
-router = APIRouter(prefix="/api/quota", tags=["quota"]) 
+router = APIRouter(prefix="/api/quota", tags=["quota"])
+
 
 @router.get("/below")
-
-def reps_below_quota(
-    threshold:float = Query(default=70.0,gt=0,le=100) 
+async def reps_below_quota(
+    request: Request,
+    threshold: float = Query(default=70.0, gt=0, le=100),
 ):
-    return get_reps_below_quota(threshold)
+    env = request.scope["env"]
+    return await get_reps_below_quota(env, threshold)

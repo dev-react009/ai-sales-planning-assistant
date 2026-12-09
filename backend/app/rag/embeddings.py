@@ -1,15 +1,10 @@
-from sentence_transformers import SentenceTransformer
+MODEL_NAME = "@cf/baai/bge-base-en-v1.5"
 
 
-MODEL_NAME = "BAAI/bge-base-en-v1.5"
+def _to_py(obj):
+    return obj.to_py() if hasattr(obj, "to_py") else obj
 
-model = SentenceTransformer(MODEL_NAME)
 
-
-def create_embedding(text: str) -> list[float]:
-    embedding = model.encode(
-        text,
-        normalize_embeddings=True,
-    )
-
-    return embedding.tolist()
+async def create_embedding(env, text: str) -> list[float]:
+    res = _to_py(await env.AI.run(MODEL_NAME, {"text": [text]}))
+    return [float(x) for x in res["data"][0]]
