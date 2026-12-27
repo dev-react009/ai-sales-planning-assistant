@@ -49,7 +49,8 @@ const suggestedQuestions = [
 ];
 
 const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "https://sriram.curtaintools.dpdns.org";
+  process.env.NEXT_PUBLIC_API_URL ||
+  "https://ai-sales-planning-assistant-server.sriram-gsr16.workers.dev";
 
 function getRouteLabel(route?: string) {
   switch (route) {
