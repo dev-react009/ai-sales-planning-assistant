@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bot, Plus, RotateCcw, Send, Sparkles, Trash2, User } from "lucide-react";
+import { Bot, Loader2, Plus, RotateCcw, Send, Sparkles, Trash2, User } from "lucide-react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -88,6 +88,7 @@ export default function Home() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState("");
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -108,6 +109,8 @@ export default function Home() {
         }
       } catch (err) {
         console.error("Failed to load chat history from backend:", err);
+      } finally {
+        setInitialLoading(false);
       }
     }
     void loadChatHistory();
@@ -293,7 +296,20 @@ export default function Home() {
             {/* Chat */}
             <ScrollArea className="flex-1 px-4 sm:px-8">
               <div className="mx-auto max-w-4xl py-8">
-                {messages.length === 0 ? (
+                {initialLoading ? (
+                  <div className="space-y-6">
+                    <div className="flex justify-end">
+                      <div className="h-10 w-48 animate-pulse rounded-2xl bg-muted" />
+                    </div>
+                    <div className="flex gap-3">
+                      <div className="h-9 w-9 shrink-0 animate-pulse rounded-full bg-muted" />
+                      <div className="space-y-2">
+                        <div className="h-4 w-64 animate-pulse rounded-md bg-muted" />
+                        <div className="h-4 w-48 animate-pulse rounded-md bg-muted" />
+                      </div>
+                    </div>
+                  </div>
+                ) : messages.length === 0 ? (
                   <EmptyState
                     onSelectQuestion={(selectedQuestion) =>
                       void sendMessage(selectedQuestion)
